@@ -1,0 +1,220 @@
+import pygame
+import random
+import sys
+
+# Initialize Pygame
+pygame.init()
+
+# Game Constants
+SCREEN_WIDTH = 800
+SCREEN_HEIGHT = 500
+FPS = 60
+
+# Colors (RGB)
+BG_COLOR = (20, 20, 40)       # Dark Blue
+FLOOR_COLOR = (40, 40, 80)    # Lighter Blue
+CUBE_COLOR = (0, 255, 200)     # Neon Cyan
+OBSTACLE_COLOR = (255, 50, 50) # Neon Red
+TEXT_COLOR = (255, 255, 255)  # White
+
+# Physics Configurations
+GRAVITY = 1.0
+JUMP_STRENGTH = -14
+SPEED = 7  # Speed at which obstacles move left (simulating forward progress)
+
+class Cube(pygame.sprite.Sprite):
+    def __init__(self):
+        super().__init__()
+        self.size = 40
+        self.image = pygame.Surface((self.size, self.size))
+        self.image.fill(CUBE_COLOR)
+        
+        # Add a border design to the cube
+        pygame.draw.rect(self.image, (255, 255, 255), (0, 0, self.size, self.size), 3)
+        
+        self.rect = self.image.get_rect()
+        self.floor_y = SCREEN_HEIGHT - 100
+        self.rect.x = 150
+        self.rect.bottom = self.floor_y
+        
+        self.velocity_y = 0
+        self.is_grounded = True
+        self.rotation = 0
+
+    def jump(self):
+        if self.is_grounded:
+            self.velocity_y = JUMP_STRENGTH
+            self.is_grounded = False
+
+    def update(self):
+        # Apply Gravity
+        self.velocity_y += GRAVITY
+        self.rect.y += self.velocity_y
+
+        # Floor Collision
+        if self.rect.bottom >= self.floor_y:
+            self.rect.bottom = self.floor_y
+            self.velocity_y = 0
+            self.is_grounded = True
+            # Snap rotation back to flat squares when landing
+            self.rotation = round(self.rotation / 90) * 90 % 360
+
+        # Rotate in mid-air (Classic Geometry Dash style)
+        if not self.is_grounded:
+            self.rotation -= 4.5  # Spin speed
+            
+    def draw(self, surface):
+        # Rotate the visual surface without breaking the collision rect
+        rotated_image = pygame.transform.rotate(self.image, self.rotation)
+        new_rect = rotated_image.get_rect(center=self.rect.center)
+        surface.blit(rotated_image, new_rect.topleft)
+
+
+class Spike(pygame.sprite.Sprite):
+    def __init__(self, x):
+        super().__init__()
+        self.width = 40
+        self.height = 44
+        self.image = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        
+        # Draw a sharp triangle (spike)
+        pygame.draw.polygon(self.image, OBSTACLE_COLOR, [
+            (self.width // 2, 0), 
+            (0, self.height), 
+            (self.width, self.height)
+        ])
+        # Inner detail border
+        pygame.draw.polygon(self.image, (255, 255, 255), [
+            (self.width // 2, 4), 
+            (3, self.height - 2), 
+            (self.width - 3, self.height - 2)
+        ], 2)
+
+        self.rect = self.image.get_rect()
+        self.rect.x = x
+        self.rect.bottom = SCREEN_HEIGHT - 100
+
+    def update(self):
+        # Move left to simulate player moving right
+        self.rect.x -= SPEED
+        if self.rect.right < 0:
+            self.kill()
+
+
+class Particle(pygame.sprite.Sprite):
+    """ Used for explosion effect when player dies """
+    def __init__(self, x, y):
+        super().__init__()
+        size = random.randint(4, 8)
+        self.image = pygame.Surface((size, size))
+        self.image.fill(CUBE_COLOR)
+        self.rect = self.image.get_rect(center=(x, y))
+        self.vx = random.uniform(-6, 6)
+        self.vy = random.uniform(-12, 2)
+        self.lifetime = 30
+
+    def update(self):
+        self.vy += 0.5  # gravity on particles
+        self.rect.x += self.vx
+        self.rect.y += self.vy
+        self.lifetime -= 1
+        if self.lifetime <= 0:
+            self.kill()
+
+
+def main():
+    screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+    pygame.display.set_caption("Geometry Dash Clone")
+    clock = pygame.time.Clock()
+    font = pygame.font.SysFont("Arial", 24, bold=True)
+
+    # Game Setup
+    cube = Cube()
+    obstacles = pygame.sprite.Group()
+    particles = pygame.sprite.Group()
+    
+    score = 0
+    spawn_timer = 0
+    game_over = False
+
+    # Main Loop
+    running = True
+    while running:
+        clock.tick(FPS)
+        
+        # --- 1. Event Handling ---
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+                
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_SPACE or event.key == pygame.K_UP:
+                    if not game_over:
+                        cube.jump()
+                    else:
+                        # Reset Game State
+                        cube = Cube()
+                        obstacles.empty()
+                        particles.empty()
+                        score = 0
+                        spawn_timer = 0
+                        game_over = False
+
+        # --- 2. Game Logic Updates ---
+        if not game_over:
+            cube.update()
+            obstacles.update()
+            
+            # Procedural Spike Spawning
+            spawn_timer -= 1
+            if spawn_timer <= 0:
+                # Randomize distance between spikes
+                obstacles.add(Spike(SCREEN_WIDTH + random.randint(0, 200)))
+                spawn_timer = random.randint(50, 90)
+                
+            # Score Tracking (survival time based)
+            score += 1
+            
+            # Collision Detection using Masks for pixel-perfect triangle collisions
+            for obstacle in obstacles:
+                # Simple bounding-box reduction to make collisions feel fair (forgiving)
+                if cube.rect.inflate(-12, -12).colliderect(obstacle.rect):
+                    game_over = True
+                    # Create explosion particles
+                    for _ in range(30):
+                        particles.add(Particle(cube.rect.centerx, cube.rect.centery))
+        else:
+            particles.update()
+
+        # --- 3. Rendering ---
+        screen.fill(BG_COLOR)
+        
+        # Draw Floor Line
+        pygame.draw.rect(screen, FLOOR_COLOR, (0, SCREEN_HEIGHT - 100, SCREEN_WIDTH, 100))
+        pygame.draw.line(screen, (255, 255, 255), (0, SCREEN_HEIGHT - 100), (SCREEN_WIDTH, SCREEN_HEIGHT - 100), 3)
+
+        # Draw Entities
+        obstacles.draw(screen)
+        particles.draw(screen)
+        if not game_over:
+            cube.draw(screen)
+
+        # Draw UI Text
+        score_surf = font.render(f"ATTEMPT DISTANCE: {score // 10}", True, TEXT_COLOR)
+        screen.blit(score_surf, (20, 20))
+        
+        if game_over:
+            go_font = pygame.font.SysFont("Arial", 40, bold=True)
+            text_go = go_font.render("GAME OVER", True, OBSTACLE_COLOR)
+            text_restart = font.render("Press SPACE / UP to retry", True, TEXT_COLOR)
+            
+            screen.blit(text_go, (SCREEN_WIDTH // 2 - text_go.get_width() // 2, SCREEN_HEIGHT // 2 - 50))
+            screen.blit(text_restart, (SCREEN_WIDTH // 2 - text_restart.get_width() // 2, SCREEN_HEIGHT // 2 + 10))
+
+        pygame.display.flip()
+
+    pygame.quit()
+    sys.exit()
+
+if __name__ == "__main__":
+    main()
